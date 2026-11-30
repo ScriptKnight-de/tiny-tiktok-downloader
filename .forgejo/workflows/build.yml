@@ -12,6 +12,9 @@
 #   GH_TOKEN        GitHub classic personal access token with scopes: write:packages, repo
 #                   (GHCR does not accept fine-grained tokens)
 #
+# Actions and tool images are pinned by commit or digest. To update one, change both the hash and
+# the version in the comment or tag. Python dependencies: packaging/update-lock.sh.
+#
 # Runner: label "docker". The runner talks to a dind daemon; job containers reach it
 # through the "dind" alias (runner config: container.options "--add-host=dind:host-gateway").
 name: build-image
@@ -40,7 +43,7 @@ jobs:
   test:
     runs-on: docker
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Install Python tooling
         run: |
           if ! python3 -m venv --help >/dev/null 2>&1 || ! python3 -m ensurepip --version >/dev/null 2>&1; then
@@ -50,6 +53,8 @@ jobs:
         run: |
           python3 -m venv .venv
           . .venv/bin/activate
+          # test the same dependency versions that get shipped
+          pip install -q --require-hashes -r requirements-browser.lock
           pip install -q -e ".[dev]"
           pytest -q
 
@@ -61,7 +66,7 @@ jobs:
       # true for the weekly schedule and for a manual run with rebuild=true
       REBUILD: ${{ github.event_name == 'schedule' || github.event.inputs.rebuild == 'true' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
 
@@ -85,18 +90,22 @@ jobs:
           fi
           for i in 1 2 3 4 5; do docker version && break; sleep 3; done
 
-      - uses: docker/setup-qemu-action@v3
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
+        with:
+          image: docker.io/tonistiigi/binfmt:qemu-v10.2.3@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+        with:
+          driver-opts: image=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
 
       - name: Log in to Forgejo registry
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ secrets.REGISTRY_USER }}
           password: ${{ secrets.REGISTRY_TOKEN }}
 
       - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ghcr.io
           username: ${{ secrets.GH_USER }}
@@ -104,7 +113,7 @@ jobs:
 
       - name: Image tags and labels
         id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5.10.0
         with:
           images: |
             ${{ env.IMAGE }}
@@ -123,7 +132,7 @@ jobs:
             type=raw,value=${{ steps.rel.outputs.minor }},enable=${{ env.REBUILD == 'true' }}
 
       - name: Build amd64 for the smoke test
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           platforms: linux/amd64
@@ -147,7 +156,7 @@ jobs:
           '
 
       - name: Build and push (amd64 + arm64)
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           platforms: linux/amd64,linux/arm64
@@ -173,8 +182,9 @@ jobs:
         if: env.REBUILD == 'true'
         run: |
           img="${{ env.GHCR_IMAGE }}:${{ steps.rel.outputs.version }}"
-          docker pull -q aquasec/trivy:latest >/dev/null
-          trivy() { docker run --rm -v trivy-cache:/root/.cache/ aquasec/trivy:latest "$@"; }
+          TRIVY=aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb
+          docker pull -q "$TRIVY" >/dev/null
+          trivy() { docker run --rm -v trivy-cache:/root/.cache/ "$TRIVY" "$@"; }
           status=0
           for platform in linux/amd64 linux/arm64; do
             echo "=== $img ($platform): HIGH and CRITICAL (report) ==="
@@ -190,7 +200,7 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: docker
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Build AppImage
         run: |

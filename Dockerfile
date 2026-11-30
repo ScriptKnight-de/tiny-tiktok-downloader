@@ -19,10 +19,13 @@ RUN apt-get update && apt-get upgrade -y \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
-COPY pyproject.toml README.md ./
+COPY pyproject.toml README.md requirements-browser.lock ./
 COPY src ./src
 # the headless browser reads the list of saved videos (see gdl.py)
-RUN pip install ".[browser]" \
+# only the locked, hash-checked versions (refresh with packaging/update-lock.sh)
+RUN pip install --require-hashes -r requirements-browser.lock \
+    && pip install --no-deps --no-build-isolation . \
+    && pip check \
     && HOME=/root XDG_CACHE_HOME=/root/.cache playwright install --with-deps --only-shell chromium \
     && rm -rf /app/src /root/.cache /var/lib/apt/lists/*
 

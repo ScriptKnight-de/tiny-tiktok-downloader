@@ -14,7 +14,7 @@ and never fetches the same file twice.
 > **Heads-up:** TikTok has no free API for liked and saved videos, so this uses your logged-in
 > browser session (a `cookies.txt` export). Automated access may conflict with TikTok's terms.
 > Use your own account, at your own risk. TikTok changes its site often; if downloads break,
-> update gallery-dl (`pip install -U gallery-dl`, or pull the newest image).
+> update to the newest release (or, with a pip install, `pip install -U gallery-dl`).
 
 ## Quick start
 
@@ -126,6 +126,9 @@ Set these as environment variables, in `./.env`, or in `~/.config/tiny-tiktok-do
 
 ### Alerts
 
+Use `https://` alert URLs. Plain `http://` works, for example on a home network, but alerts and tokens
+then travel unencrypted and the app warns about it.
+
 Set any of the notification variables above to get a message when a sync fails, when the
 login cookie is rejected or about to expire (so you can export a fresh `cookies.txt`),
 and when a failing setup recovers. Without them nothing is sent. Check your setup with
@@ -156,6 +159,7 @@ and then moved or deleted is downloaded once more.)
 |---|---|
 | `failed to retrieve ... page` (bookmarks: `user/collect/item_list`) | TikTok did not return the whole list, so the sync counts as failed and the next run rescans it. For saved videos the rest of the line says why; without it the browser is not installed (see [Command line](#command-line)) |
 | fewer saved videos than the profile shows | TikTok's own web page does not list every saved post either (probably ones that are no longer available) |
+| `another sync is already running` | only one sync per archive can run at a time, for example the Docker daemon and a manual `docker compose run`; wait for it to finish |
 | login or `You may need cookies` errors | your cookies expired; export a new `cookies.txt` |
 | `unable to extract secondary user ID` | check `TIKTOK_USERNAME`; if it is right, update gallery-dl |
 | `TIKTOK_USERNAME is not set`, `TIKTOK_COOKIES is not set` | set them in `.env` or `~/.config/tiny-tiktok-downloader/env` |
@@ -171,8 +175,13 @@ version (`tiny-tiktok-downloader --version`). Never post your `cookies.txt`.
 
 ```bash
 pip install -e ".[dev]" && pytest
+./packaging/update-lock.sh         # newest dependency versions into the *.lock files (needs uv)
 ./packaging/build-appimage.sh      # builds dist/tiny-tiktok-downloader-<version>-x86_64.AppImage
 ```
+
+The Docker image and AppImage contain exactly the versions in `requirements-browser.lock` and
+`requirements.lock`; a newer gallery-dl or Playwright reaches users only after the lock files are
+updated and a release is made. The weekly image rebuild still picks up base image and Debian updates.
 
 CI (`.forgejo/workflows/build.yml`) runs the tests and publishes the multi-arch Docker image
 (`linux/amd64`, `linux/arm64`) to `ghcr.io/scriptknight-de/tiny-tiktok-downloader` on every push to `main` and on `v*` tags.
