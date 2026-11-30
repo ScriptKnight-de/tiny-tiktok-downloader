@@ -2,7 +2,7 @@
 
 Keep a local copy of the **videos and photo posts** you **liked** and **saved** (TikTok's
 "Favorites") on TikTok. It runs once a day (or whenever you press a button), downloads only what is new,
-and never fetches the same file twice.
+and never downloads the same file into the same folder twice.
 
 - **Set it and forget it:** a Docker container or a systemd timer syncs every night.
 - **Or click a button:** a small desktop app (AppImage) with live progress.
@@ -24,9 +24,9 @@ and never fetches the same file twice.
 
 | I want to… | Use |
 |---|---|
-| run it on a server or NAS, hands-off | [Docker](#docker) |
-| click a button on my Linux desktop | [AppImage](#desktop-app-appimage) |
-| use the command line / a systemd timer | [pip install](#command-line) |
+| run it on a server or NAS, hands-off | [Docker](#docker) (likes and saved videos) |
+| click a button on my Linux desktop | [AppImage](#desktop-app-appimage) (likes only) |
+| use the command line / a systemd timer | [pip install](#command-line) (likes and saved videos) |
 
 ## Getting your cookies
 
@@ -35,8 +35,10 @@ and never fetches the same file twice.
    `cookies.txt`.
 3. Keep that file private: `chmod 600 cookies.txt`.
 
-Cookies expire now and then. If a run reports login errors, export a fresh file and replace
-the old one; the next run picks it up.
+Export while you are logged in, and **do not log out of that session afterwards**; logging out can end
+the session the file belongs to. TikTok can also end a session before the cookie's expiry date. If a
+run reports login errors, or suddenly finds no posts, export a fresh file and replace the old one;
+the next run picks it up.
 
 ## Docker
 
@@ -64,6 +66,9 @@ The app controls the browser over the Chrome DevTools protocol on a network of t
 has none of your folders, but it does receive your TikTok cookies while it reads the list.
 **Never publish port 9222**: anyone who can reach it controls the browser.
 
+To update, run `docker compose pull && docker compose up -d`; a restart alone does not fetch new
+images.
+
 **Updating from 0.3.1 or older:** the app image no longer contains a browser. Take over the new
 `docker-compose.yml` (the `browser` service, the `networks` section and, in the app service,
 `depends_on`, `networks` and `TIKTOK_BROWSER_URL`), then recreate the stack. In Dockhand, Portainer
@@ -71,7 +76,8 @@ or similar, edit the stack and redeploy it; pulling a new image is not enough. W
 container, likes still work and bookmarks fail with `cannot reach the browser`.
 
 The container syncs once per day at `TIKTOK_SYNC_TIME` (local time, per `TZ`) and keeps running even if
-a sync fails. Set `TIKTOK_RUN_ON_START=true` to also sync right after it starts.
+a sync fails. Set `TIKTOK_RUN_ON_START=true` to also sync right after it starts. `docker stop` also
+stops a running sync cleanly.
 
 | Host folder | In the container | What it is |
 |---|---|---|
@@ -96,10 +102,12 @@ chmod +x tiny-tiktok-downloader-*.AppImage
 ```
 
 Enter your TikTok username, choose your cookies file and download folder, then press **Sync now** (or **Dry run** to preview).
-You can watch the current file, counters and log. Settings are saved to
+You can watch the current file, counters and log. **Stop**, or closing the window, ends a running sync. Settings are saved to
 `~/.config/tiny-tiktok-downloader/env`, and an optional daily sync runs while the window is open.
-**Saved videos do not work in the AppImage:** it does not include the browser they need. Use Docker
-or the pip install for bookmarks; likes work.
+**Saved videos do not work in the AppImage:** it does not include the browser they need. A sync from
+the window always tries both, so likes are downloaded and the run then ends with an error for
+bookmarks. On the command line you can skip them with `sync --source likes`. For saved videos use
+Docker or the pip install.
 The AppImage bundles Python and Tk (Linux, x86_64) and also works as a CLI:
 `./tiny-tiktok-downloader-*.AppImage sync --dry-run`.
 
@@ -121,8 +129,29 @@ tiny-tiktok-downloader sync --full                       # rescan the whole time
 tiny-tiktok-downloader install-timer --time 04:00        # daily systemd user timer
 ```
 
+`Ctrl+C` stops a running sync cleanly.
+
 Files end up in `<output dir>/likes/` and `<output dir>/bookmarks/`, named
 `<author>_<video-id>_<n>.<ext>` (`n` is 0 for videos, 1, 2, ... for photo slideshows).
+
+## How saved videos are read
+
+TikTok answers gallery-dl's request for the list of saved videos with an empty reply. For this one
+step the app therefore opens your profile's **Favorites** tab in a headless Chromium, scrolls to the
+end and reads the replies TikTok's own page receives. gallery-dl then downloads the posts as usual.
+
+- The whole list is read on every run, also when there is nothing new. In one test, about 250 posts
+  took half a minute; downloading and checking the files comes on top.
+- The browser gets your TikTok cookies in a temporary session that is discarded afterwards. It
+  identifies itself as a regular Chrome instead of a headless one.
+- Captchas are not solved. If TikTok shows one, or changes its page, this step fails.
+- The count on your profile can be higher than what you get. TikTok's own page does not list every
+  saved post either.
+- With Docker the browser is the `browser` container; a pip install starts Chromium on your machine.
+  In both setups Chromium runs **without its sandbox**.
+
+In the log a working run shows `reading the saved list with a headless browser`, followed by
+`saved list page ...`.
 
 ## Settings
 
@@ -143,6 +172,13 @@ Set these as environment variables, in `./.env`, or in `~/.config/tiny-tiktok-do
 | `TIKTOK_WEBHOOK_URL` | none | POST alerts as JSON (`app`, `version`, `title`, `message`, `priority`) |
 | `TIKTOK_COOKIE_WARN_DAYS` | `7` | warn this many days before the login cookie expires |
 
+Two more settings are only used by `docker-compose.yml`:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `TINY_TIKTOK_DOWNLOADER_IMAGE` | `ghcr.io/scriptknight-de/tiny-tiktok-downloader:latest` | app image, for example to pin a version |
+| `TINY_TIKTOK_DOWNLOADER_BROWSER_IMAGE` | `chromedp/headless-shell:latest` | browser image, for example to go back to an older version if a new one breaks bookmarks |
+
 ### Alerts
 
 Use `https://` alert URLs. Plain `http://` works, for example on a home network, but alerts and tokens
@@ -150,7 +186,9 @@ then travel unencrypted and the app warns about it.
 
 Set any of the notification variables above to get a message when a sync fails, when the
 login cookie is rejected or about to expire (so you can export a fresh `cookies.txt`),
-and when a failing setup recovers. Without them nothing is sent. Check your setup with
+and when a failing setup recovers. A login warning needs gallery-dl to report an error, or the cookie's
+expiry date to come close: see [Troubleshooting](#troubleshooting) for an expired session that goes
+unnoticed. Without these variables nothing is sent. Check your setup with
 `tiny-tiktok-downloader notify-test` (in Docker: `docker compose run --rm tiny-tiktok-downloader notify-test`).
 Dry runs never send alerts.
 
@@ -159,6 +197,9 @@ it takes any URL that accepts a JSON POST, and is saved as `TIKTOK_WEBHOOK_URL`.
 `https://your-gotify/message?token=APP_TOKEN`.
 
 ## How "already downloaded" works
+
+Likes are synced first, then bookmarks. Only one sync per archive can run at a time; dry runs are
+always allowed.
 
 Every file is recorded (source, video id + media index) in an SQLite archive that lives **outside** the
 download folder. Because the memory is independent of your files, you can move, rename or delete
@@ -176,7 +217,9 @@ and then moved or deleted is downloaded once more.)
 
 | Problem | Fix |
 |---|---|
-| `failed to retrieve ... page` (bookmarks: `user/collect/item_list`) | TikTok did not return the whole list, so the sync counts as failed and the next run rescans it. For saved videos the rest of the line says why; without it the browser is not installed (see [Command line](#command-line)) |
+| `failed to retrieve ... page` (bookmarks: `user/collect/item_list`) | TikTok did not return the whole list, so the sync counts as failed and the next run rescans it. For saved videos the rest of the line says why. If it gives no reason, the browser support is not installed (AppImage, or pip without `[browser]`, see [Command line](#command-line)) |
+| `no Favorites tab on the profile page` | the tab only shows on your own profile: check `TIKTOK_USERNAME`, export fresh cookies; TikTok may also be showing a captcha |
+| `could not extract any liked posts` but the sync says it succeeded, although you have likes | **known limitation:** an expired session can look like an empty list, with exit code 0 and no alert. Export a fresh `cookies.txt` |
 | `cannot reach the browser set in TIKTOK_BROWSER_URL` | the `browser` service is missing or not running; compare your compose file with `docker-compose.yml` and check `docker compose logs browser` |
 | fewer saved videos than the profile shows | TikTok's own web page does not list every saved post either (probably ones that are no longer available) |
 | `another sync is already running` | only one sync per archive can run at a time, for example the Docker daemon and a manual `docker compose run`; wait for it to finish |
@@ -203,11 +246,19 @@ The Docker image and AppImage contain exactly the versions in `requirements-brow
 `requirements.lock`; a newer gallery-dl or Playwright reaches users only after the lock files are
 updated and a release is made. The weekly image rebuild still picks up base image and Debian updates.
 The browser image is not pinned: `docker-compose.yml` uses `chromedp/headless-shell:latest`, so
-`docker compose pull && docker compose up -d` brings browser updates. The weekly job scans it.
+`docker compose pull && docker compose up -d` brings browser updates. CI actions and build tool images
+are pinned and have to be updated by hand.
 
-CI (`.forgejo/workflows/build.yml`) runs the tests and publishes the multi-arch Docker image
-(`linux/amd64`, `linux/arm64`) to `ghcr.io/scriptknight-de/tiny-tiktok-downloader` on every push to `main` and on `v*` tags.
-Tagged releases also get the AppImage attached on GitHub.
+CI (`.forgejo/workflows/build.yml`):
+
+- On every push to `main` and on `v*` tags it runs the tests, starts the app image together with the
+  browser container (on `amd64`, without contacting TikTok) and only then publishes the multi-arch
+  image (`linux/amd64`, `linux/arm64`) to `ghcr.io/scriptknight-de/tiny-tiktok-downloader` and the
+  Forgejo registry. A push to `main` therefore updates `latest`.
+- A build cache that cannot be stored does not fail the job.
+- Tags also create a release with the AppImage and its checksum on Forgejo and GitHub.
+- Every week it rebuilds the newest release and scans it and the browser image with Trivy. The job
+  fails on critical vulnerabilities that have a fix. The scan does not cover Chromium itself.
 
 ## License
 
