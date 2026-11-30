@@ -24,6 +24,8 @@ dependencies = ["gallery-dl>=1.32"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
+# headless browser needed to read the list of saved videos (also: playwright install chromium)
+browser = ["playwright>=1.50"]
 
 [project.urls]
 Homepage = "https://github.com/ScriptKnight-de/tiny-tiktok-downloader"

@@ -1,4 +1,5 @@
-FROM python:3.13-alpine
+# Debian, not Alpine: Playwright's browser does not run on musl
+FROM python:3.13-slim
 
 LABEL org.opencontainers.image.title="tiny-tiktok-downloader" \
       org.opencontainers.image.description="Daily sync of media from liked and saved TikTok videos" \
@@ -9,14 +10,20 @@ LABEL org.opencontainers.image.title="tiny-tiktok-downloader" \
 ENV PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
     HOME=/data \
+    PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
     XDG_CACHE_HOME=/data/cache
 
-RUN apk add --no-cache tzdata ca-certificates
+RUN apt-get update && apt-get upgrade -y \
+    && apt-get install -y --no-install-recommends tzdata ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 COPY pyproject.toml README.md ./
 COPY src ./src
-RUN pip install . && rm -rf /app/src /root/.cache
+# the headless browser reads the list of saved videos (see gdl.py)
+RUN pip install ".[browser]" \
+    && HOME=/root XDG_CACHE_HOME=/root/.cache playwright install --with-deps --only-shell chromium \
+    && rm -rf /app/src /root/.cache /var/lib/apt/lists/*
 
 # Defaults for container paths; override via compose/.env
 ENV TIKTOK_COOKIES=/config/cookies.txt \

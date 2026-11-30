@@ -8,7 +8,8 @@ and never fetches the same file twice.
 - **Or click a button:** a small desktop app (AppImage) with live progress.
 - **Your files, your rules:** move, rename or delete downloads freely; the tool remembers
   what it already got.
-- Built on [gallery-dl](https://github.com/mikf/gallery-dl).
+- Built on [gallery-dl](https://github.com/mikf/gallery-dl). The list of saved videos is read with
+  a headless Chromium, because TikTok no longer answers gallery-dl's request for it.
 
 > **Heads-up:** TikTok has no free API for liked and saved videos, so this uses your logged-in
 > browser session (a `cookies.txt` export). Automated access may conflict with TikTok's terms.
@@ -79,6 +80,8 @@ chmod +x tiny-tiktok-downloader-*.AppImage
 Enter your TikTok username, choose your cookies file and download folder, then press **Sync now** (or **Dry run** to preview).
 You can watch the current file, counters and log. Settings are saved to
 `~/.config/tiny-tiktok-downloader/env`, and an optional daily sync runs while the window is open.
+**Saved videos do not work in the AppImage:** it does not include the browser they need. Use Docker
+or the pip install for bookmarks; likes work.
 The AppImage bundles Python and Tk (Linux, x86_64) and also works as a CLI:
 `./tiny-tiktok-downloader-*.AppImage sync --dry-run`.
 
@@ -88,7 +91,8 @@ Needs Python 3.10 or newer.
 
 ```bash
 python3 -m venv .venv && . .venv/bin/activate
-pip install .
+pip install ".[browser]"
+playwright install --with-deps chromium    # needed for saved videos; --with-deps asks for sudo
 mkdir -p ~/.config/tiny-tiktok-downloader
 cp .env.example ~/.config/tiny-tiktok-downloader/env     # then edit the paths (TIKTOK_COOKIES, ...)
 
@@ -150,7 +154,8 @@ and then moved or deleted is downloaded once more.)
 
 | Problem | Fix |
 |---|---|
-| `failed to retrieve ... page` (bookmarks: `user/collect/item_list`) | TikTok did not return the list, so the sync counts as failed and the next run rescans it. For saved videos, see [gallery-dl #8969](https://github.com/mikf/gallery-dl/issues/8969) |
+| `failed to retrieve ... page` (bookmarks: `user/collect/item_list`) | TikTok did not return the whole list, so the sync counts as failed and the next run rescans it. For saved videos the rest of the line says why; without it the browser is not installed (see [Command line](#command-line)) |
+| fewer saved videos than the profile shows | TikTok's own web page does not list every saved post either (probably ones that are no longer available) |
 | login or `You may need cookies` errors | your cookies expired; export a new `cookies.txt` |
 | `unable to extract secondary user ID` | check `TIKTOK_USERNAME`; if it is right, update gallery-dl |
 | `TIKTOK_USERNAME is not set`, `TIKTOK_COOKIES is not set` | set them in `.env` or `~/.config/tiny-tiktok-downloader/env` |

@@ -30,7 +30,7 @@ ARCHIVE_PREFIX = {"likes": "tiktok", "bookmarks": "tiktok-bookmarks"}
 LIST_FAILED = re.compile(r"\[error\] .*failed to retrieve \S+ page \d+")
 
 # Command used to run gallery-dl (overridable in tests)
-GALLERY_DL = [sys.executable, "-m", "gallery_dl"]
+GALLERY_DL = [sys.executable, "-m", "tiny_tiktok_downloader.gdl"]
 
 
 def source_url(source: str, settings: Settings) -> str:

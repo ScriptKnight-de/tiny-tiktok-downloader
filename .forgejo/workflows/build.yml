@@ -1,7 +1,7 @@
 # Weekly (and on demand with rebuild=true) it rebuilds the newest release tag from scratch so
-# the base image and Alpine packages are current; this re-publishes its version tags and :latest
+# the base image and Debian packages are current; this re-publishes its version tags and :latest
 # and then scans the result with Trivy (fails on CRITICAL vulnerabilities that have a fix).
-# Tests, then builds the Alpine-based image and publishes it to the Forgejo registry and
+# Tests, then builds the Debian-based image and publishes it to the Forgejo registry and
 # to GitHub Container Registry. On v* tags it also builds the AppImage and attaches it to a
 # release on both Forgejo and GitHub.
 #
@@ -121,6 +121,30 @@ jobs:
             type=semver,pattern={{major}}.{{minor}}
             type=raw,value=${{ steps.rel.outputs.version }},enable=${{ env.REBUILD == 'true' }}
             type=raw,value=${{ steps.rel.outputs.minor }},enable=${{ env.REBUILD == 'true' }}
+
+      - name: Build amd64 for the smoke test
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          pull: true
+          no-cache: ${{ env.REBUILD == 'true' }}
+          tags: smoke-test:local
+          cache-from: type=registry,ref=${{ env.IMAGE }}:buildcache
+
+      # nothing is published unless the browser starts as an unprivileged user
+      - name: Smoke test (browser starts)
+        run: |
+          docker run --rm --user 1000:1000 --tmpfs /data:mode=1777 --entrypoint python smoke-test:local -c '
+          from playwright.sync_api import sync_playwright
+          from tiny_tiktok_downloader import gdl
+          assert gdl.install()
+          with sync_playwright() as pw:
+              b = pw.chromium.launch(headless=True, args=["--disable-dev-shm-usage"])
+              p = b.new_page(); p.set_content("<title>ok</title>"); assert p.title() == "ok"
+              print("chromium", b.version, "ok"); b.close()
+          '
 
       - name: Build and push (amd64 + arm64)
         uses: docker/build-push-action@v6
