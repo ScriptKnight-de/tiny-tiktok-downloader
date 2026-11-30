@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -24,6 +25,9 @@ CANCELLED = 130
 # existing archives stay valid.
 ARCHIVE_PREFIX = {"likes": "tiktok", "bookmarks": "tiktok-bookmarks"}
 
+# gallery-dl only logs this when a post list cannot be loaded and still exits with 0
+LIST_FAILED = re.compile(r"\[error\] .*failed to retrieve \S+ page \d+")
+
 # Command used to run gallery-dl (overridable in tests)
 GALLERY_DL = [sys.executable, "-m", "gallery_dl"]
 
@@ -38,6 +42,8 @@ def build_config(source: str, settings: Settings, incremental: bool) -> dict:
     return {
         "extractor": {
             "cookies": str(settings.cookies),
+            # never write the cookie file back; it is mounted read-only in Docker
+            "cookies-update": False,
             "archive": str(settings.archive),
             "tiktok": {
                 "archive-prefix": ARCHIVE_PREFIX[source],
@@ -95,10 +101,12 @@ def run_source(
             cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1,
             env={**os.environ, "PYTHONUNBUFFERED": "1"},
         )
-        cancelled = False
+        cancelled = list_failed = False
         assert proc.stdout is not None
         for line in proc.stdout:
             emit(line.rstrip("\n"))
+            if LIST_FAILED.search(line):
+                list_failed = True
             if looks_like_auth_error(line):
                 state_auth.append(line.strip())
             if cancel is not None and cancel.is_set():
@@ -113,7 +121,14 @@ def run_source(
 
     if cancelled:
         return CANCELLED
-    if code == 0 and not dry_run:
+    if list_failed:
+        code = code or 1
+        emit(f"[{source}] failed: TikTok did not return the complete list")
+        # Posts older than the failed page may be missing, and an incremental run could
+        # stop before reaching them, so the next run has to scan everything again.
+        if not dry_run and state.get(source, {}).pop("backfilled", None):
+            _save_state(settings, state)
+    elif code == 0 and not dry_run:
         state.setdefault(source, {}).update(backfilled=True, prefix=ARCHIVE_PREFIX[source])
         _save_state(settings, state)
     return code

@@ -150,6 +150,7 @@ and then moved or deleted is downloaded once more.)
 
 | Problem | Fix |
 |---|---|
+| `failed to retrieve ... page` (bookmarks: `user/collect/item_list`) | TikTok did not return the list, so the sync counts as failed and the next run rescans it. For saved videos, see [gallery-dl #8969](https://github.com/mikf/gallery-dl/issues/8969) |
 | login or `You may need cookies` errors | your cookies expired; export a new `cookies.txt` |
 | `unable to extract secondary user ID` | check `TIKTOK_USERNAME`; if it is right, update gallery-dl |
 | `TIKTOK_USERNAME is not set`, `TIKTOK_COOKIES is not set` | set them in `.env` or `~/.config/tiny-tiktok-downloader/env` |

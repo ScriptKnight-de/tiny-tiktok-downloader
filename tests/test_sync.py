@@ -64,6 +64,27 @@ def test_failed_run_does_not_mark_backfilled(settings, monkeypatch):
     assert not settings.state_file.exists()
 
 
+@pytest.mark.parametrize("before", [{}, {"backfilled": True, "prefix": "tiktok-bookmarks"}])
+def test_failed_list_is_a_failure_despite_exit_0(settings, monkeypatch, before):
+    settings.archive.parent.mkdir(parents=True)
+    settings.state_file.write_text(json.dumps({"bookmarks": before} if before else {}))
+    line = ("[tiktok][error] https://www.tiktok.com/@me: failed to retrieve "
+            "user/collect/item_list page 1")
+    monkeypatch.setattr(s, "GALLERY_DL", [__import__("sys").executable, "-c", f"print({line!r})"])
+    assert s.run_source("bookmarks", settings) == 1
+    assert "backfilled" not in json.loads(settings.state_file.read_text()).get("bookmarks", {})
+
+
+def test_retried_page_is_not_a_failure():
+    assert not s.LIST_FAILED.search(
+        "[tiktok][warning] https://www.tiktok.com/@me: failed to retrieve "
+        "user/collect/item_list page 1")
+
+
+def test_cookie_file_is_never_written(settings):
+    assert s.build_config("likes", settings, False)["extractor"]["cookies-update"] is False
+
+
 def test_env_file_does_not_override(tmp_path, monkeypatch):
     f = tmp_path / "env"
     f.write_text("# c\nX_USERNAME='fromfile'\nX_FOO=bar\n")
