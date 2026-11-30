@@ -26,7 +26,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("-V", "--version", action="version", version=f"%(prog)s {__version__}")
     sub = p.add_subparsers(dest="command", required=True)
 
-    s = sub.add_parser("sync", help="download new media from likes and bookmarks")
+    s = sub.add_parser("sync", help="download new media from bookmarks and likes")
     s.add_argument("--source", choices=SOURCES, action="append",
                    help="limit to one source (repeatable; default: both)")
     s.add_argument("--full", action="store_true",

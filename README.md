@@ -93,7 +93,7 @@ mkdir -p ~/.config/tiny-tiktok-downloader
 cp .env.example ~/.config/tiny-tiktok-downloader/env     # then edit the paths (TIKTOK_COOKIES, ...)
 
 tiny-tiktok-downloader sync --dry-run                    # list what would be downloaded
-tiny-tiktok-downloader sync                              # likes + bookmarks
+tiny-tiktok-downloader sync                              # bookmarks, then likes
 tiny-tiktok-downloader sync --source bookmarks           # only one source
 tiny-tiktok-downloader sync --full                       # rescan the whole timeline
 tiny-tiktok-downloader install-timer --time 04:00        # daily systemd user timer
