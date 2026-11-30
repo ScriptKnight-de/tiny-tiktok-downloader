@@ -21,10 +21,13 @@ WORKDIR /app
 COPY pyproject.toml README.md requirements-browser.lock ./
 COPY src ./src
 # only the locked, hash-checked versions (refresh with packaging/update-lock.sh).
-# No browser here: it runs in its own container, see docker-compose.yml
+# No browser here: it runs in its own container, see docker-compose.yml.
+# pip is removed afterwards: the app never runs it, and the old libraries it bundles would
+# otherwise ship (and be reported as vulnerable) with every image
 RUN pip install --require-hashes -r requirements-browser.lock \
     && pip install --no-deps --no-build-isolation . \
     && pip check \
+    && pip uninstall -y pip \
     && rm -rf /app/src /root/.cache
 
 # Defaults for container paths and the browser; override via compose/.env

@@ -153,7 +153,8 @@ jobs:
           docker run -d --name smoke-browser --network smoke --network-alias browser \
             --init --shm-size 1g --cap-drop ALL --security-opt no-new-privileges:true "$browser" >/dev/null
           docker run --rm --network smoke --user 1000:1000 --tmpfs /data:mode=1777 --entrypoint python smoke-test:local -c '
-          import logging
+          import importlib.util, logging
+          assert importlib.util.find_spec("pip") is None, "pip must not ship in the image"
           from playwright.sync_api import sync_playwright
           from tiny_tiktok_downloader import gdl
           assert gdl.install()

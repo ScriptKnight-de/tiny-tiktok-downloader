@@ -38,6 +38,8 @@ PY="$BUILD/AppDir/opt/python/bin/python3"
 "$PY" -m pip install --quiet --no-warn-script-location --no-cache-dir --require-hashes -r "$ROOT/requirements.lock"
 "$PY" -m pip install --quiet --no-warn-script-location --no-cache-dir --no-deps --no-build-isolation "$ROOT"
 "$PY" -m pip check
+# the app never runs pip, and the old libraries it bundles would ship with every AppImage
+"$PY" -m pip uninstall --quiet --yes pip
 "$PY" -c "import tkinter, gallery_dl, tiny_tiktok_downloader"                 # sanity check
 find "$BUILD/AppDir/opt/python" -name __pycache__ -type d -prune -exec rm -rf {} +
 
