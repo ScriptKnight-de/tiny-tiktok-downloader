@@ -1,4 +1,4 @@
-"""Run gallery-dl for the bookmarks and likes timelines."""
+"""Run gallery-dl for the likes and bookmarks timelines."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from .config import Settings
 from .notify import Notifier, cookie_warning, looks_like_auth_error
 
 # default sync order
-SOURCES = ("bookmarks", "likes")
+SOURCES = ("likes", "bookmarks")
 # After the first complete run, stop a source after this many consecutive
 # already-archived files (timelines are newest-first).
 ABORT_AFTER = 30
