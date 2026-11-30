@@ -25,6 +25,25 @@ def test_config_archive_outside_output_and_modes(settings):
     assert full["tiktok"]["directory"] == ["likes"]
 
 
+def test_sources_do_not_share_archive_keys(settings):
+    prefixes = {s.build_config(src, settings, False)["extractor"]["tiktok"]["archive-prefix"]
+                for src in s.SOURCES}
+    assert len(prefixes) == len(s.SOURCES)
+
+
+@pytest.mark.parametrize("source, incremental", [("likes", True), ("bookmarks", False)])
+def test_old_state_only_redoes_bookmarks_backfill(settings, monkeypatch, source, incremental):
+    settings.archive.parent.mkdir(parents=True)
+    settings.state_file.write_text(json.dumps({source: {"backfilled": True}}))
+    monkeypatch.setattr(s, "GALLERY_DL", [__import__("sys").executable, "-c", "pass"])
+    lines = []
+    s.run_source(source, settings, on_line=lines.append)
+    assert ("incremental" in lines[0]) is incremental
+    lines.clear()
+    s.run_source(source, settings, on_line=lines.append)
+    assert "incremental" in lines[0]
+
+
 def test_backfill_state_switches_to_incremental(settings, monkeypatch):
     settings.archive.parent.mkdir(parents=True)
     monkeypatch.setattr(s, "GALLERY_DL", [__import__("sys").executable, "-c", "pass"])

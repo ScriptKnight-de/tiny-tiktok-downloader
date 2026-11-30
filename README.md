@@ -134,9 +134,14 @@ it takes any URL that accepts a JSON POST, and is saved as `TIKTOK_WEBHOOK_URL`.
 
 ## How "already downloaded" works
 
-Every file is recorded (video id + media index) in an SQLite archive that lives **outside** the
+Every file is recorded (source, video id + media index) in an SQLite archive that lives **outside** the
 download folder. Because the memory is independent of your files, you can move, rename or delete
 downloads and they will not come back. Just don't delete the archive.
+
+Likes and bookmarks are tracked separately, so a video you both liked and saved is downloaded
+into both folders. (Up to version 0.2.0 it only landed in `likes/`. The first sync after an
+update rescans all bookmarks to fetch the missing ones. A bookmark that was already downloaded
+and then moved or deleted is downloaded once more.)
 
 - **First run** per source (likes / bookmarks): full backfill of the whole timeline.
 - **Later runs:** scan newest first and stop after 30 consecutive already-known files.

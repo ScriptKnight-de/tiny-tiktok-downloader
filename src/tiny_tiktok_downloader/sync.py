@@ -19,6 +19,10 @@ SOURCES = ("likes", "bookmarks")
 # already-archived files (timelines are newest-first).
 ABORT_AFTER = 30
 CANCELLED = 130
+# gallery-dl archive key prefix per source. Each needs its own, otherwise a video that
+# is both liked and saved only ever lands in likes/. Likes keep gallery-dl's default so
+# existing archives stay valid.
+ARCHIVE_PREFIX = {"likes": "tiktok", "bookmarks": "tiktok-bookmarks"}
 
 # Command used to run gallery-dl (overridable in tests)
 GALLERY_DL = [sys.executable, "-m", "gallery_dl"]
@@ -36,6 +40,7 @@ def build_config(source: str, settings: Settings, incremental: bool) -> dict:
             "cookies": str(settings.cookies),
             "archive": str(settings.archive),
             "tiktok": {
+                "archive-prefix": ARCHIVE_PREFIX[source],
                 "base-directory": str(settings.output_dir),
                 "directory": [source],
                 "filename": "{user}_{id}_{num}.{extension}",
@@ -72,7 +77,10 @@ def run_source(
         state_auth = []
     emit = on_line or (lambda line: print(line, flush=True))
     state = _load_state(settings)
-    incremental = bool(state.get(source, {}).get("backfilled")) and not full
+    done = state.get(source, {})
+    # a backfill made with another archive prefix skipped files, so it has to be redone
+    current = done.get("prefix", "tiktok") == ARCHIVE_PREFIX[source]
+    incremental = bool(done.get("backfilled")) and current and not full
     cfg = build_config(source, settings, incremental)
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -106,7 +114,7 @@ def run_source(
     if cancelled:
         return CANCELLED
     if code == 0 and not dry_run:
-        state.setdefault(source, {})["backfilled"] = True
+        state.setdefault(source, {}).update(backfilled=True, prefix=ARCHIVE_PREFIX[source])
         _save_state(settings, state)
     return code
 
