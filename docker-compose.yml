@@ -5,11 +5,17 @@ services:
     image: ${TINY_TIKTOK_DOWNLOADER_IMAGE:-ghcr.io/scriptknight-de/tiny-tiktok-downloader:latest}
     container_name: tiny-tiktok-downloader
     restart: unless-stopped
+    depends_on:
+      - browser
+    networks:
+      - browser
     # Run as your host user so downloaded files are owned by you
     user: "${PUID:-1000}:${PGID:-1000}"
     environment:
       TIKTOK_USERNAME: ${TIKTOK_USERNAME:?set TIKTOK_USERNAME in .env}
       TZ: ${TZ:-Europe/Berlin}
+      # where the app reaches the headless Chromium (the "browser" service below)
+      TIKTOK_BROWSER_URL: ${TIKTOK_BROWSER_URL:-http://browser:9222}
       TIKTOK_SYNC_TIME: ${TIKTOK_SYNC_TIME:-04:00}
       TIKTOK_RUN_ON_START: ${TIKTOK_RUN_ON_START:-false}
       TIKTOK_GOTIFY_URL: ${TIKTOK_GOTIFY_URL:-}
@@ -25,3 +31,23 @@ services:
       - ${TIKTOK_DATA_DIR:-./data}:/data
       # downloaded media; you may move files out of here freely
       - ${TIKTOK_DOWNLOADS_DIR:-./downloads}:/downloads
+
+  # Headless Chromium, only used to read the list of saved videos. It receives your TikTok cookies
+  # for the duration of that step and has no access to any of your folders.
+  # NEVER publish port 9222: whoever can reach it controls the browser.
+  browser:
+    # newest release; "docker compose pull" (or your tool's "re-pull image") fetches updates
+    image: ${TINY_TIKTOK_DOWNLOADER_BROWSER_IMAGE:-chromedp/headless-shell:latest}
+    restart: unless-stopped
+    networks:
+      - browser
+    init: true
+    shm_size: 1gb
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+networks:
+  # only these two containers, so nothing else can talk to the browser
+  browser:

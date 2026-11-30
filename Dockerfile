@@ -1,4 +1,4 @@
-# Debian, not Alpine: Playwright's browser does not run on musl
+# Debian, not Alpine: Playwright (the client for the browser container) does not support musl
 FROM python:3.13-slim
 
 LABEL org.opencontainers.image.title="tiny-tiktok-downloader" \
@@ -10,10 +10,9 @@ LABEL org.opencontainers.image.title="tiny-tiktok-downloader" \
 ENV PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
     HOME=/data \
-    PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
     XDG_CACHE_HOME=/data/cache
 
-# libatomic1: needed by the Node.js that Playwright ships, without it "playwright install" exits 127
+# libatomic1: needed by the Node.js that Playwright ships, without it Playwright exits 127
 RUN apt-get update && apt-get upgrade -y \
     && apt-get install -y --no-install-recommends tzdata ca-certificates libatomic1 \
     && rm -rf /var/lib/apt/lists/*
@@ -21,16 +20,16 @@ RUN apt-get update && apt-get upgrade -y \
 WORKDIR /app
 COPY pyproject.toml README.md requirements-browser.lock ./
 COPY src ./src
-# the headless browser reads the list of saved videos (see gdl.py)
-# only the locked, hash-checked versions (refresh with packaging/update-lock.sh)
+# only the locked, hash-checked versions (refresh with packaging/update-lock.sh).
+# No browser here: it runs in its own container, see docker-compose.yml
 RUN pip install --require-hashes -r requirements-browser.lock \
     && pip install --no-deps --no-build-isolation . \
     && pip check \
-    && HOME=/root XDG_CACHE_HOME=/root/.cache playwright install --with-deps --only-shell chromium \
-    && rm -rf /app/src /root/.cache /var/lib/apt/lists/*
+    && rm -rf /app/src /root/.cache
 
-# Defaults for container paths; override via compose/.env
+# Defaults for container paths and the browser; override via compose/.env
 ENV TIKTOK_COOKIES=/config/cookies.txt \
+    TIKTOK_BROWSER_URL=http://browser:9222 \
     TINY_TIKTOK_DOWNLOADER_OUTPUT_DIR=/downloads \
     TINY_TIKTOK_DOWNLOADER_ARCHIVE=/data/archive.sqlite3
 

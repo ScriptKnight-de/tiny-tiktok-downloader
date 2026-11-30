@@ -5,21 +5,31 @@ own web page makes carries signatures created by its scripts, so we open the Fav
 Chromium and read the replies the page receives. Everything else (downloading, file names,
 archive) stays plain gallery-dl. Without Playwright installed gallery-dl is used unchanged.
 
+The browser is either started locally or, with ``TIKTOK_BROWSER_URL`` set, runs somewhere else
+(the ``browser`` container in docker-compose.yml) and is controlled over the DevTools protocol.
+
 Run like gallery-dl: ``python -m tiny_tiktok_downloader.gdl [gallery-dl arguments]``
 """
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import ipaddress
 import json
+import os
+import socket
 import sys
-from urllib.parse import urlsplit
+import time
+from urllib.parse import urlsplit, urlunsplit
 
 LIST_PATH = "/api/user/collect/item_list"
 TAB = '[data-e2e="favorites-tab"]'
 PAGE_TIMEOUT = 60_000      # ms
 IDLE_TIMEOUT = 45          # seconds of scrolling without a new page before giving up
 STEP = 1_000               # ms between scroll steps
+BROWSER_ENV = "TIKTOK_BROWSER_URL"
+CONNECT_TIMEOUT = 30       # seconds to wait for a remote browser, e.g. one that is still starting
 
 
 class SavedList:
@@ -61,12 +71,56 @@ def playwright_cookies(jar) -> list[dict]:
     return cookies
 
 
+def devtools_url(url: str) -> str:
+    """Chromium only accepts DevTools requests addressed to an IP or localhost, not to a name."""
+    parts = urlsplit(url)
+    host = parts.hostname
+    if parts.scheme not in ("http", "ws") or not host:
+        return url   # https/wss: the name is needed to check the certificate
+    try:
+        ipaddress.ip_address(host)
+        return url
+    except ValueError:
+        pass
+    address = socket.getaddrinfo(host, None, socket.AF_INET, socket.SOCK_STREAM)[0][4][0]
+    netloc = address if parts.port is None else f"{address}:{parts.port}"
+    return urlunsplit(parts._replace(netloc=netloc))
+
+
+def connect(chromium, url: str, log):
+    deadline = time.monotonic() + CONNECT_TIMEOUT
+    while True:
+        try:
+            return chromium.connect_over_cdp(devtools_url(url), timeout=10_000)
+        except Exception as exc:
+            if time.monotonic() >= deadline:
+                # the URL is left out, it may contain a password or token
+                raise RuntimeError(
+                    f"cannot reach the browser set in {BROWSER_ENV}; is the browser container "
+                    f"running? (see docker-compose.yml) [{type(exc).__name__}]") from None
+            log.info("waiting for the browser")
+            time.sleep(2)
+
+
+@contextlib.contextmanager
+def open_browser(playwright, log):
+    remote = os.environ.get(BROWSER_ENV, "").strip()
+    if remote:
+        browser = connect(playwright.chromium, remote, log)
+    else:   # /dev/shm is tiny in containers
+        browser = playwright.chromium.launch(headless=True, args=["--disable-dev-shm-usage"])
+    try:
+        yield browser
+    finally:
+        browser.close()   # a remote browser keeps running, we only disconnect
+
+
 def read_saved_list(profile_url: str, cookies: list[dict], result: SavedList, log) -> None:
     from playwright.sync_api import sync_playwright
 
-    with sync_playwright() as pw:
-        # /dev/shm is tiny in containers
-        browser = pw.chromium.launch(headless=True, args=["--disable-dev-shm-usage"])
+    with sync_playwright() as pw, open_browser(pw, log) as browser:
+        # a separate context: our cookies never mix with others and are dropped afterwards
+        context = None
         try:
             major = browser.version.split(".")[0]
             context = browser.new_context(
@@ -105,7 +159,8 @@ def read_saved_list(profile_url: str, cookies: list[dict], result: SavedList, lo
                         idle = 0.0
                         log.info("saved list page %d (%d posts)", result.pages, len(result.items))
         finally:
-            browser.close()
+            if context is not None:
+                context.close()
 
 
 def _execute(request, extractor, url, query_parameters) -> bool:

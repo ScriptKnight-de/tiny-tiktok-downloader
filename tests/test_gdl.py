@@ -1,6 +1,8 @@
 import json
 from http.cookiejar import Cookie
 
+import pytest
+
 from tiny_tiktok_downloader import gdl, sync
 
 
@@ -82,3 +84,52 @@ def test_only_tiktok_cookies_reach_the_browser():
 
     assert [c["domain"] for c in gdl.playwright_cookies(
         [cookie(".tiktok.com"), cookie(".example.com")])] == [".tiktok.com"]
+
+
+def test_devtools_url_resolves_names_but_keeps_ips_and_tls(monkeypatch):
+    monkeypatch.setattr(gdl.socket, "getaddrinfo", lambda *a: [(0, 0, 0, "", ("172.20.0.3", 9222))])
+    assert gdl.devtools_url("http://browser:9222") == "http://172.20.0.3:9222"
+    for url in ("http://10.0.0.5:9222", "https://browser.example:443", "wss://b/x?token=1"):
+        assert gdl.devtools_url(url) == url
+
+
+class Chromium:
+    def __init__(self, fail=0):
+        self.calls, self.fail = [], fail
+
+    def connect_over_cdp(self, url, timeout):
+        self.calls.append(("cdp", url))
+        if len(self.calls) <= self.fail:
+            raise ConnectionError("refused " + url)
+        return Browser()
+
+    def launch(self, **kwargs):
+        self.calls.append(("launch",))
+        return Browser()
+
+
+class Browser:
+    closed = False
+
+    def close(self):
+        self.closed = True
+
+
+@pytest.mark.parametrize("env, expected", [("", "launch"), ("http://127.0.0.1:9222", "cdp")])
+def test_remote_browser_is_used_when_configured(monkeypatch, env, expected):
+    monkeypatch.setenv(gdl.BROWSER_ENV, env)
+    chromium = Chromium()
+    with gdl.open_browser(type("P", (), {"chromium": chromium}), Log()) as browser:
+        pass
+    assert chromium.calls[0][0] == expected and browser.closed
+
+
+def test_connect_waits_for_a_starting_browser_and_hides_the_url(monkeypatch):
+    monkeypatch.setattr(gdl.time, "sleep", lambda s: None)
+    chromium = Chromium(fail=2)
+    gdl.connect(chromium, "http://127.0.0.1:9222", Log())
+    assert len(chromium.calls) == 3
+    monkeypatch.setattr(gdl, "CONNECT_TIMEOUT", 0)
+    with pytest.raises(RuntimeError, match="cannot reach the browser") as error:
+        gdl.connect(Chromium(fail=9), "http://user:secret@127.0.0.1:9222", Log())
+    assert "secret" not in str(error.value)

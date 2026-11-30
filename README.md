@@ -9,7 +9,8 @@ and never fetches the same file twice.
 - **Your files, your rules:** move, rename or delete downloads freely; the tool remembers
   what it already got.
 - Built on [gallery-dl](https://github.com/mikf/gallery-dl). The list of saved videos is read with
-  a headless Chromium, because TikTok no longer answers gallery-dl's request for it.
+  a headless Chromium, because TikTok no longer answers gallery-dl's request for it. With Docker,
+  Chromium runs in its own container.
 
 > **Heads-up:** TikTok has no free API for liked and saved videos, so this uses your logged-in
 > browser session (a `cookies.txt` export). Automated access may conflict with TikTok's terms.
@@ -51,6 +52,23 @@ docker compose pull && docker compose up -d     # use the published image
 # docker compose up -d --build           # ...or build it yourself
 docker compose logs -f
 ```
+
+`docker-compose.yml` starts two containers:
+
+| Service | What it does |
+|---|---|
+| `tiny-tiktok-downloader` | the app: schedules, downloads and keeps the archive |
+| `browser` | headless Chromium ([chromedp/headless-shell](https://hub.docker.com/r/chromedp/headless-shell)), used only to read the list of saved videos |
+
+The app controls the browser over the Chrome DevTools protocol on a network of their own. The browser
+has none of your folders, but it does receive your TikTok cookies while it reads the list.
+**Never publish port 9222**: anyone who can reach it controls the browser.
+
+**Updating from 0.3.1 or older:** the app image no longer contains a browser. Take over the new
+`docker-compose.yml` (the `browser` service, the `networks` section and, in the app service,
+`depends_on`, `networks` and `TIKTOK_BROWSER_URL`), then recreate the stack. In Dockhand, Portainer
+or similar, edit the stack and redeploy it; pulling a new image is not enough. Without the browser
+container, likes still work and bookmarks fail with `cannot reach the browser`.
 
 The container syncs once per day at `TIKTOK_SYNC_TIME` (local time, per `TZ`) and keeps running even if
 a sync fails. Set `TIKTOK_RUN_ON_START=true` to also sync right after it starts.
@@ -117,6 +135,7 @@ Set these as environment variables, in `./.env`, or in `~/.config/tiny-tiktok-do
 | `TIKTOK_COOKIES` | none, required | path to your `cookies.txt` |
 | `TINY_TIKTOK_DOWNLOADER_OUTPUT_DIR` | `downloads` | where media is saved |
 | `TINY_TIKTOK_DOWNLOADER_ARCHIVE` | `~/.local/share/tiny-tiktok-downloader/archive.sqlite3` | the "already downloaded" database |
+| `TIKTOK_BROWSER_URL` | Docker: `http://browser:9222`, otherwise none | DevTools address of a Chromium running elsewhere; unset: start one locally. It receives your cookies |
 | `TIKTOK_SYNC_TIME` | `04:00` | daily sync time for the Docker daemon (`HH:MM`) |
 | `TIKTOK_RUN_ON_START` | `false` | also sync when the daemon starts |
 | `TIKTOK_GOTIFY_URL`, `TIKTOK_GOTIFY_TOKEN` | none | send alerts to [Gotify](https://gotify.net) |
@@ -158,6 +177,7 @@ and then moved or deleted is downloaded once more.)
 | Problem | Fix |
 |---|---|
 | `failed to retrieve ... page` (bookmarks: `user/collect/item_list`) | TikTok did not return the whole list, so the sync counts as failed and the next run rescans it. For saved videos the rest of the line says why; without it the browser is not installed (see [Command line](#command-line)) |
+| `cannot reach the browser set in TIKTOK_BROWSER_URL` | the `browser` service is missing or not running; compare your compose file with `docker-compose.yml` and check `docker compose logs browser` |
 | fewer saved videos than the profile shows | TikTok's own web page does not list every saved post either (probably ones that are no longer available) |
 | `another sync is already running` | only one sync per archive can run at a time, for example the Docker daemon and a manual `docker compose run`; wait for it to finish |
 | login or `You may need cookies` errors | your cookies expired; export a new `cookies.txt` |
@@ -182,6 +202,8 @@ pip install -e ".[dev]" && pytest
 The Docker image and AppImage contain exactly the versions in `requirements-browser.lock` and
 `requirements.lock`; a newer gallery-dl or Playwright reaches users only after the lock files are
 updated and a release is made. The weekly image rebuild still picks up base image and Debian updates.
+The browser image is not pinned: `docker-compose.yml` uses `chromedp/headless-shell:latest`, so
+`docker compose pull && docker compose up -d` brings browser updates. The weekly job scans it.
 
 CI (`.forgejo/workflows/build.yml`) runs the tests and publishes the multi-arch Docker image
 (`linux/amd64`, `linux/arm64`) to `ghcr.io/scriptknight-de/tiny-tiktok-downloader` on every push to `main` and on `v*` tags.

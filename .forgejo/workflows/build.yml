@@ -12,7 +12,8 @@
 #   GH_TOKEN        GitHub classic personal access token with scopes: write:packages, repo
 #                   (GHCR does not accept fine-grained tokens)
 #
-# Actions and tool images are pinned by commit or digest. To update one, change both the hash and
+# Actions and build tool images are pinned by commit or digest (the browser image in docker-compose.yml
+# deliberately follows :latest). To update one, change both the hash and
 # the version in the comment or tag. Python dependencies: packaging/update-lock.sh.
 #
 # Runner: label "docker". The runner talks to a dind daemon; job containers reach it
@@ -142,17 +143,25 @@ jobs:
           tags: smoke-test:local
           cache-from: type=registry,ref=${{ env.IMAGE }}:buildcache
 
-      # nothing is published unless the browser starts as an unprivileged user
-      - name: Smoke test (browser starts)
+      # nothing is published unless the app works with the browser container from docker-compose.yml
+      - name: Smoke test (app and browser container)
         run: |
-          docker run --rm --user 1000:1000 --tmpfs /data:mode=1777 --entrypoint python smoke-test:local -c '
+          browser=$(sed -n 's/.*TINY_TIKTOK_DOWNLOADER_BROWSER_IMAGE:-\([^}]*\)}.*/\1/p' docker-compose.yml)
+          [ -n "$browser" ] || { echo "no browser image in docker-compose.yml"; exit 1; }
+          trap 'docker logs smoke-browser 2>&1 | tail -20; docker rm -f smoke-browser >/dev/null 2>&1; docker network rm smoke >/dev/null 2>&1' EXIT
+          docker network create smoke >/dev/null
+          docker run -d --name smoke-browser --network smoke --network-alias browser \
+            --init --shm-size 1g --cap-drop ALL --security-opt no-new-privileges:true "$browser" >/dev/null
+          docker run --rm --network smoke --user 1000:1000 --tmpfs /data:mode=1777 --entrypoint python smoke-test:local -c '
+          import logging
           from playwright.sync_api import sync_playwright
           from tiny_tiktok_downloader import gdl
           assert gdl.install()
-          with sync_playwright() as pw:
-              b = pw.chromium.launch(headless=True, args=["--disable-dev-shm-usage"])
-              p = b.new_page(); p.set_content("<title>ok</title>"); assert p.title() == "ok"
-              print("chromium", b.version, "ok"); b.close()
+          with sync_playwright() as pw, gdl.open_browser(pw, logging.getLogger()) as b:
+              c = b.new_context(); c.add_cookies([{"name": "a", "value": "b", "domain": ".tiktok.com", "path": "/"}])
+              p = c.new_page(); p.set_content("<title>ok</title>"); assert p.title() == "ok"
+              assert c.cookies()[0]["name"] == "a"
+              print("browser container", b.version, "ok"); c.close()
           '
 
       - name: Build and push (amd64 + arm64)
@@ -185,12 +194,15 @@ jobs:
           TRIVY=aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb
           docker pull -q "$TRIVY" >/dev/null
           trivy() { docker run --rm -v trivy-cache:/root/.cache/ "$TRIVY" "$@"; }
+          browser=$(sed -n 's/.*TINY_TIKTOK_DOWNLOADER_BROWSER_IMAGE:-\([^}]*\)}.*/\1/p' docker-compose.yml)
           status=0
+          for img in "$img" $browser; do
           for platform in linux/amd64 linux/arm64; do
             echo "=== $img ($platform): HIGH and CRITICAL (report) ==="
             trivy image --quiet --platform "$platform" --severity HIGH,CRITICAL --ignore-unfixed --exit-code 0 "$img"
             echo "=== $img ($platform): CRITICAL with a fix available (gate) ==="
             trivy image --quiet --platform "$platform" --severity CRITICAL --ignore-unfixed --exit-code 10 "$img" || status=$?
+          done
           done
           if [ "$status" -ne 0 ]; then echo "trivy gate failed (exit $status)"; exit 1; fi
           echo "no fixable CRITICAL vulnerabilities"
