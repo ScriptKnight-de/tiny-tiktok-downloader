@@ -13,8 +13,9 @@ ENV PYTHONUNBUFFERED=1 \
     PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
     XDG_CACHE_HOME=/data/cache
 
+# libatomic1: needed by the Node.js that Playwright ships, without it "playwright install" exits 127
 RUN apt-get update && apt-get upgrade -y \
-    && apt-get install -y --no-install-recommends tzdata ca-certificates \
+    && apt-get install -y --no-install-recommends tzdata ca-certificates libatomic1 \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
