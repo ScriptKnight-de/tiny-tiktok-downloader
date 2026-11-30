@@ -16,7 +16,7 @@ from .config import DEFAULT_ARCHIVE, USER_ENV_FILE, Settings, load_env_files, re
 from .daemon import next_run, parse_hhmm
 from .donate import DONATE_URL
 from .progress import Progress
-from .sync import sync
+from .sync import STOP_GRACE, sync
 
 MAX_LOG_LINES = 2000
 HELP = (
@@ -153,6 +153,9 @@ class App:
             messagebox.showerror("Alert webhook", "Enter a webhook URL first.")
             return
 
+        for warning in notifier.insecure_warnings():
+            self._log(f"[notify][warning] {warning}")
+
         def work() -> None:
             errs = notifier.send("test", "Notifications are working.", priority=3)
             self.lines.put(("line", f"webhook test failed: {errs[0]}" if errs else "webhook test sent"))
@@ -281,6 +284,8 @@ class App:
             if not messagebox.askyesno("Quit", "A sync is running. Stop it and quit?"):
                 return
             self.cancel.set()
+            # wait until gallery-dl is gone, otherwise it keeps running without a window
+            self.worker.join(timeout=STOP_GRACE + 5)
         self.root.destroy()
 
 

@@ -61,6 +61,14 @@ class Notifier:
     def enabled(self) -> bool:
         return bool((self.gotify_url and self.gotify_token) or self.ntfy_url or self.webhook_url)
 
+    def insecure_warnings(self) -> list[str]:
+        """One line per target that uses plain HTTP. The URL is left out: it may hold a token."""
+        targets = (("Gotify", self.gotify_url if self.gotify_token else ""),
+                   ("ntfy", self.ntfy_url), ("webhook", self.webhook_url))
+        return [f"the {name} alert URL uses plain http://, so alerts and any token are sent "
+                "unencrypted; use https:// unless the network is trusted"
+                for name, url in targets if url.strip().lower().startswith("http://")]
+
     def send(self, title: str, message: str, priority: int = 5) -> list[str]:
         """Deliver to every configured target; returns error strings (empty = all ok)."""
         errors: list[str] = []

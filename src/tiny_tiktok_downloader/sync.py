@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -21,6 +24,8 @@ SOURCES = ("likes", "bookmarks")
 # already-archived files (timelines are newest-first).
 ABORT_AFTER = 30
 CANCELLED = 130
+# seconds gallery-dl gets to exit after a cancel before it is killed (docker stop waits 10)
+STOP_GRACE = 5
 # gallery-dl archive key prefix per source. Each needs its own, otherwise a video that
 # is both liked and saved only ever lands in likes/. Likes keep gallery-dl's default so
 # existing archives stay valid.
@@ -68,7 +73,46 @@ def _load_state(settings: Settings) -> dict:
 
 
 def _save_state(settings: Settings, state: dict) -> None:
-    settings.state_file.write_text(json.dumps(state, indent=2))
+    # write a temporary file and rename it, so the state file is never half written
+    tmp = settings.state_file.with_name(settings.state_file.name + ".tmp")
+    tmp.write_text(json.dumps(state, indent=2))
+    os.replace(tmp, settings.state_file)
+
+
+@contextlib.contextmanager
+def _lock(settings: Settings):
+    """Allow only one sync per archive; the lock vanishes with the process."""
+    with open(settings.archive.with_name("sync.lock"), "a") as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ValueError("another sync is already running with this archive") from None
+        yield
+
+
+def _signal_group(proc: subprocess.Popen, sig: int) -> None:
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(proc.pid, sig)
+
+
+def _stop(proc: subprocess.Popen) -> None:
+    """Terminate gallery-dl and its child processes, killing them if they do not exit."""
+    _signal_group(proc, signal.SIGTERM)
+    try:
+        proc.wait(timeout=STOP_GRACE)
+    except subprocess.TimeoutExpired:
+        pass
+    _signal_group(proc, signal.SIGKILL)   # anything left, e.g. a child that ignored SIGTERM
+
+
+def _stop_on_cancel(proc: subprocess.Popen, cancel: threading.Event,
+                    finished: threading.Event) -> None:
+    # runs in its own thread: gallery-dl can be silent for a long time
+    while not finished.is_set():
+        if cancel.wait(0.2):
+            if not finished.is_set():
+                _stop(proc)
+            return
 
 
 def run_source(
@@ -98,27 +142,32 @@ def run_source(
             cmd.append("--simulate")
         cmd.append(source_url(source, settings))
         emit(f"[{source}] {'incremental' if incremental else 'full backfill'} run")
+        if cancel is not None and cancel.is_set():
+            return CANCELLED
         proc = subprocess.Popen(
             cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1,
             env={**os.environ, "PYTHONUNBUFFERED": "1"},
+            start_new_session=True,   # own process group, so all of it can be stopped
         )
-        cancelled = list_failed = False
-        assert proc.stdout is not None
-        for line in proc.stdout:
-            emit(line.rstrip("\n"))
-            if LIST_FAILED.search(line):
-                list_failed = True
-            if looks_like_auth_error(line):
-                state_auth.append(line.strip())
-            if cancel is not None and cancel.is_set():
-                cancelled = True
-                proc.terminate()
-                break
+        list_failed = False
+        finished = threading.Event()
+        if cancel is not None:
+            threading.Thread(target=_stop_on_cancel, args=(proc, cancel, finished),
+                             daemon=True).start()
         try:
-            code = proc.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            proc.kill()
+            assert proc.stdout is not None
+            for line in proc.stdout:
+                emit(line.rstrip("\n"))
+                if LIST_FAILED.search(line):
+                    list_failed = True
+                if looks_like_auth_error(line):
+                    state_auth.append(line.strip())
             code = proc.wait()
+        finally:
+            finished.set()
+            if proc.poll() is None:   # we are leaving because of an error or Ctrl+C
+                _stop(proc)
+        cancelled = cancel is not None and cancel.is_set()
 
     if cancelled:
         return CANCELLED
@@ -146,9 +195,19 @@ def sync(
 ) -> int:
     notifier = notifier if notifier is not None else Notifier.from_env()
     alert = notifier.enabled and not dry_run
+    if alert:
+        emit = on_line or (lambda line: print(line, flush=True))
+        for warning in notifier.insecure_warnings():
+            emit(f"[notify][warning] {warning}")
+    settings.archive.parent.mkdir(parents=True, exist_ok=True)
+    # a dry run writes no state, so it may run next to a real sync
+    with contextlib.nullcontext() if dry_run else _lock(settings):
+        return _sync(settings, sources, full, dry_run, on_line, cancel, notifier, alert)
+
+
+def _sync(settings, sources, full, dry_run, on_line, cancel, notifier, alert) -> int:
     try:
         settings.output_dir.mkdir(parents=True, exist_ok=True)
-        settings.archive.parent.mkdir(parents=True, exist_ok=True)
         if not settings.cookies.is_file():
             raise ValueError(f"cookies file not found: {settings.cookies}")
         worst, auth_lines, failed = 0, [], []

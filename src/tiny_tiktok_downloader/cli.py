@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
+import signal
 import sys
+import threading
 
 from . import __version__
 import os
@@ -14,6 +17,21 @@ from .donate import DONATE_TEXT
 from .notify import Notifier
 from .sync import SOURCES, sync
 from .timer import install_timer
+
+
+@contextlib.contextmanager
+def _cancel_on_signal(cancel: threading.Event):
+    """Turn Ctrl+C and SIGTERM into a clean stop of the running sync."""
+    def handler(*_):
+        print("stopping...", file=sys.stderr, flush=True)
+        cancel.set()
+
+    old = {sig: signal.signal(sig, handler) for sig in (signal.SIGINT, signal.SIGTERM)}
+    try:
+        yield
+    finally:
+        for sig, previous in old.items():
+            signal.signal(sig, previous)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -69,6 +87,8 @@ def main(argv: list[str] | None = None) -> int:
             if not n.enabled:
                 print("error: no notification target configured (see .env.example)", file=sys.stderr)
                 return 2
+            for warning in n.insecure_warnings():
+                print(f"warning: {warning}", file=sys.stderr)
             errors = n.send("test", "Notifications are working.", priority=3)
             for e in errors:
                 print(f"error: {e}", file=sys.stderr)
@@ -76,10 +96,13 @@ def main(argv: list[str] | None = None) -> int:
             return 1 if errors else 0
         if args.command == "daemon":
             settings = Settings.from_env()
-            run_daemon(lambda: sync(settings), args.time, args.run_on_start)
+            stop = threading.Event()   # set by SIGTERM/SIGINT, also cancels a running sync
+            run_daemon(lambda: sync(settings, cancel=stop), args.time, args.run_on_start, stop)
             return 0
-        return sync(Settings.from_env(), tuple(args.source or SOURCES),
-                    full=args.full, dry_run=args.dry_run)
+        cancel = threading.Event()
+        with _cancel_on_signal(cancel):
+            return sync(Settings.from_env(), tuple(args.source or SOURCES),
+                        full=args.full, dry_run=args.dry_run, cancel=cancel)
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
